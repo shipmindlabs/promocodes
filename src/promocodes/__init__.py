@@ -1,6 +1,7 @@
 """Promotion engine for discounts, validity windows and atomic redemption."""
 
 from .capture import CaptureRejected, Quote, capture, quote
+from .catalog import Offer, best_code, rank_codes
 from .codes import PromoCode, PromoCodeRejected, Rejection
 from .discounts import Discount, FixedDiscount, PercentageDiscount
 from .money import Money, minor_unit_exponent
@@ -27,6 +28,7 @@ __all__ = [
     "FixedDiscount",
     "InMemoryRedemptionStore",
     "Money",
+    "Offer",
     "PercentageDiscount",
     "PromoCode",
     "PromoCodeRejected",
@@ -40,10 +42,12 @@ __all__ = [
     "UsageLimits",
     "ValidityWindow",
     "__version__",
+    "best_code",
     "capture",
     "minor_unit_exponent",
     "normalize_customer",
     "quote",
+    "rank_codes",
     "redeem",
 ]
 

@@ -11,7 +11,8 @@ about them.
 ## Status
 
 Pre-alpha. Discount kinds, validity rules, typed rejection reasons, atomic
-redemption and capture-time re-validation are implemented.
+redemption, capture-time re-validation and best-code selection are
+implemented.
 
 ## Installation
 
@@ -204,6 +205,55 @@ rejection = shipping.check(total=Money(Decimal("12.00"), "EUR"))
 `is_usable()` collapses the reason to a bool, while `validate()` and `apply()`
 raise `PromoCodeRejected`, which carries the same reason on its `rejection`
 attribute.
+
+## Picking the best code
+
+A basket often meets more than one live campaign, and one code is applied per
+order -- discounts are never combined -- so the checkout has to choose.
+`rank_codes()` prices a catalog against the same basket and orders it by what
+the buyer saves; `best_code()` takes the first code no rule refuses:
+
+```python
+from promocodes import best_code, rank_codes
+
+catalog = [welcome, comeback, shipping]
+
+offer = best_code(catalog, basket, customer="alice", now=checkout)
+offer.code       # 'COMEBACK' -- 20% beats 10% and beats 5.00 off
+offer.discount   # 16.00 EUR
+offer.payable    # 64.00 EUR
+
+ranked = rank_codes(catalog, basket, customer="alice", now=checkout)
+[(one.code, str(one.discount)) for one in ranked]
+# [('COMEBACK', '16.00 EUR'), ('WELCOME10', '8.00 EUR'), ('SHIP5', '5.00 EUR')]
+```
+
+What is compared is the money the basket actually allows, caps and the clamp
+to the total included: a 5.00 EUR shipping code beats 20% off on a 5.00 EUR
+basket, because the fixed amount is clamped to 5.00 and the percentage is
+worth 1.00. Codes worth the same keep the order they were given in.
+
+A refused code still appears, last and with its reason -- on a 12.00 EUR
+basket `shipping` ends up carrying `Rejection.BELOW_MINIMUM`, a zero discount
+and the untouched total, so a catalog renders without branching on
+`rejection`. `best_code()` returns `None` when no code in the catalog is
+usable.
+
+The counters are passed per code, keyed by the code string and compared
+case-insensitively; a code absent from the mapping counts as never redeemed:
+
+```python
+best_code(
+    catalog,
+    basket,
+    customer="alice",
+    usage={"WELCOME10": UsageCounts(12, for_customer=1)},
+    now=checkout,
+)
+```
+
+Ranking only reads rules and prices baskets; hand the winning code to
+`quote()` and `capture()` to actually spend it.
 
 ## Trap 1: negative totals
 
