@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
-from .money import Money
+from .money import Money, fits_minor_unit, minor_unit_exponent, require_rounding
 
 __all__ = ["Discount", "FixedDiscount", "PercentageDiscount"]
 
@@ -39,6 +39,14 @@ class Discount(ABC):
         return total - self.compute(total)
 
 
+def _require_payable(value: Money, name: str) -> None:
+    if not fits_minor_unit(value):
+        raise ValueError(
+            f"{name} is finer than {value.currency} can be paid in "
+            f"({minor_unit_exponent(value.currency)} fractional digits): {value}"
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class FixedDiscount(Discount):
     """Takes a fixed amount off the order total."""
@@ -50,6 +58,7 @@ class FixedDiscount(Discount):
             raise TypeError(f"amount must be Money, got {type(self.amount).__name__}")
         if self.amount.is_negative:
             raise ValueError(f"a fixed discount cannot be negative: {self.amount}")
+        _require_payable(self.amount, "amount")
 
     def _amount_for(self, total: Money) -> Money:
         return self.amount
@@ -81,6 +90,8 @@ class PercentageDiscount(Discount):
             raise ValueError(f"percent must be between 0 and 100, got {percent}")
         object.__setattr__(self, "percent", percent)
 
+        require_rounding(self.rounding)
+
         cap = self.up_to
         if cap is not None:
             if not isinstance(cap, Money):
@@ -89,6 +100,7 @@ class PercentageDiscount(Discount):
                 )
             if cap.is_negative:
                 raise ValueError(f"a discount cap cannot be negative: {cap}")
+            _require_payable(cap, "up_to")
 
     def _amount_for(self, total: Money) -> Money:
         # Shifting by two digits keeps the product exact, so the only rounding

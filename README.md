@@ -283,6 +283,12 @@ something sensible are refused loudly instead:
 - a negative `FixedDiscount`, a percentage outside 0 to 100, or a negative
   `up_to` cap raises at construction, so a broken campaign fails when it is
   defined rather than at the first checkout;
+- a `rounding` the `decimal` module does not define -- `"half_up"` instead of
+  `ROUND_HALF_UP` -- raises at construction rather than at the first
+  `quantize()`;
+- a fixed amount or an `up_to` cap finer than the currency's minor unit
+  (0.005 EUR, 5.5 JPY) raises at construction, because no payment provider can
+  charge what it leaves to pay;
 - a discount whose currency differs from the total raises instead of
   comparing numbers that mean different things.
 

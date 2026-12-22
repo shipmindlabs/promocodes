@@ -81,6 +81,11 @@ def test_quantize_takes_the_rounding_mode_it_is_given(rounding: str, expected: s
     assert str(rounded) == f"{expected} EUR"
 
 
+def test_quantize_refuses_a_rounding_the_decimal_module_does_not_define():
+    with pytest.raises(ValueError):
+        Money(Decimal("1.005"), "EUR").quantize("half_up")
+
+
 def test_an_amount_may_be_given_as_an_int_or_a_string():
     assert Money(5, "EUR").amount == Decimal("5")
     assert Money("1.50", "EUR").amount == Decimal("1.50")

@@ -193,8 +193,15 @@ def test_an_uncapped_percentage_is_unchanged():
         (lambda: PercentageDiscount(Decimal("Infinity")), ValueError),
         (lambda: PercentageDiscount(None), TypeError),
         (lambda: PercentageDiscount(10.0), TypeError),
+        (lambda: PercentageDiscount(Decimal("20"), rounding="half_up"), ValueError),
+        (
+            lambda: PercentageDiscount(Decimal("20"), up_to=money("0.005", "EUR")),
+            ValueError,
+        ),
         (lambda: FixedDiscount(eur("-5.00")), ValueError),
         (lambda: FixedDiscount(Decimal("5.00")), TypeError),
+        (lambda: FixedDiscount(money("0.005", "EUR")), ValueError),
+        (lambda: FixedDiscount(money("5.5", "JPY")), ValueError),
     ],
     ids=[
         "a negative cap",
@@ -206,13 +213,26 @@ def test_an_uncapped_percentage_is_unchanged():
         "an infinite percentage",
         "a percentage that is not a number",
         "a percentage given as a float",
+        "a rounding the decimal module does not define",
+        "a cap finer than a cent",
         "a negative fixed amount",
         "a fixed amount that is not Money",
+        "a fixed amount finer than a cent",
+        "a fixed amount of half a yen",
     ],
 )
 def test_impossible_discounts_are_refused_at_construction(build, error):
     with pytest.raises(error):
         build()
+
+
+def test_an_amount_the_currency_can_be_paid_in_is_accepted():
+    assert FixedDiscount(eur("5.00")).amount == eur("5.00")
+    assert FixedDiscount(money("5", "JPY")).amount == money("5", "JPY")
+    assert FixedDiscount(money("0.125", "KWD")).amount == money("0.125", "KWD")
+    assert PercentageDiscount(
+        Decimal("20"), up_to=money("0.125", "KWD")
+    ).up_to == money("0.125", "KWD")
 
 
 def test_a_cap_in_another_currency_is_refused_when_the_discount_is_computed():

@@ -3,10 +3,33 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import (
+    ROUND_05UP,
+    ROUND_CEILING,
+    ROUND_DOWN,
+    ROUND_FLOOR,
+    ROUND_HALF_DOWN,
+    ROUND_HALF_EVEN,
+    ROUND_HALF_UP,
+    ROUND_UP,
+    Decimal,
+)
 from typing import Union
 
 __all__ = ["Money", "minor_unit_exponent"]
+
+ROUNDINGS = frozenset(
+    {
+        ROUND_05UP,
+        ROUND_CEILING,
+        ROUND_DOWN,
+        ROUND_FLOOR,
+        ROUND_HALF_DOWN,
+        ROUND_HALF_EVEN,
+        ROUND_HALF_UP,
+        ROUND_UP,
+    }
+)
 
 _ZERO_DECIMAL_CURRENCIES = frozenset(
     {
@@ -43,6 +66,16 @@ def minor_unit_exponent(currency: str) -> int:
     return 2
 
 
+def require_rounding(rounding: str) -> str:
+    """Return ``rounding`` if the decimal module defines it, or raise."""
+    if rounding not in ROUNDINGS:
+        raise ValueError(
+            "rounding must be one of the decimal ROUND_ constants, got "
+            f"{rounding!r}"
+        )
+    return rounding
+
+
 @dataclass(frozen=True, slots=True)
 class Money:
     """An exact amount in a single ISO 4217 currency."""
@@ -73,6 +106,7 @@ class Money:
 
     def quantize(self, rounding: str = ROUND_HALF_UP) -> Money:
         """Round to the smallest unit the currency can actually be paid in."""
+        require_rounding(rounding)
         exponent = Decimal(1).scaleb(-minor_unit_exponent(self.currency))
         return Money(self.amount.quantize(exponent, rounding=rounding), self.currency)
 
@@ -116,3 +150,12 @@ class Money:
 
     def __str__(self) -> str:
         return f"{self.amount} {self.currency}"
+
+
+def fits_minor_unit(value: Money) -> bool:
+    """Return whether the amount can be charged in the currency's minor unit."""
+    exponent = minor_unit_exponent(value.currency)
+    if -value.amount.as_tuple().exponent <= exponent:
+        return True
+    unit = Decimal(1).scaleb(-exponent)
+    return value.amount == value.amount.quantize(unit, rounding=ROUND_DOWN)
