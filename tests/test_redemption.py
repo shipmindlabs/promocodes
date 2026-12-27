@@ -275,6 +275,113 @@ def test_a_different_key_is_a_new_redemption_and_meets_the_rules():
     assert store.usage_for("ONCE", customer="alice") == UsageCounts(1, 1)
 
 
+def test_a_key_replays_for_the_same_customer_however_it_is_padded():
+    promo = PromoCode("SAVE10", TEN)
+    store = InMemoryRedemptionStore()
+
+    first = redeem(
+        promo,
+        store,
+        eur("50.00"),
+        customer=" alice ",
+        now=START,
+        idempotency_key="evt_1",
+    )
+    again = redeem(
+        promo,
+        store,
+        eur("50.00"),
+        customer="alice",
+        now=START,
+        idempotency_key="evt_1",
+    )
+
+    assert again.replayed is True
+    assert again.customer == "alice"
+    assert again.usage == first.usage == UsageCounts(1, 1)
+
+
+@pytest.mark.parametrize("other", ["bob", None], ids=["another customer", "anonymous"])
+def test_a_key_reused_by_somebody_else_is_refused(other: Optional[str]):
+    promo = PromoCode("SAVE10", TEN)
+    store = InMemoryRedemptionStore()
+    redeem(
+        promo,
+        store,
+        eur("50.00"),
+        customer="alice",
+        now=START,
+        idempotency_key="evt_1",
+    )
+
+    with pytest.raises(ValueError, match="evt_1.*another customer") as refused:
+        redeem(
+            promo,
+            store,
+            eur("50.00"),
+            customer=other,
+            now=START,
+            idempotency_key="evt_1",
+        )
+
+    assert not isinstance(refused.value, PromoCodeRejected)
+    assert store.usage_for("SAVE10", customer="alice") == UsageCounts(1, 1)
+    assert store.usage_for("SAVE10", customer="bob") == UsageCounts(1, 0)
+
+
+def test_a_reused_key_found_only_by_the_write_is_refused():
+    class MissingLookupStore(InMemoryRedemptionStore):
+        def replay_for(self, code, *, idempotency_key):
+            return None
+
+    promo = PromoCode("SAVE10", TEN)
+    store = MissingLookupStore()
+    redeem(
+        promo,
+        store,
+        eur("50.00"),
+        customer="alice",
+        now=START,
+        idempotency_key="evt_1",
+    )
+
+    with pytest.raises(ValueError, match="evt_1.*another customer"):
+        redeem(
+            promo,
+            store,
+            eur("50.00"),
+            customer="bob",
+            now=START,
+            idempotency_key="evt_1",
+        )
+
+    assert store.usage_for("SAVE10", customer="bob") == UsageCounts(1, 0)
+
+
+def test_a_store_that_does_not_name_the_customer_is_still_replayed():
+    class CountsOnlyStore:
+        def usage_for(self, code, *, customer=None):
+            raise AssertionError("usage_for must not be reached")
+
+        def replay_for(self, code, *, idempotency_key):
+            return Reservation(UsageCounts(1, 1), replayed=True)
+
+        def record(self, code, *, customer=None, expected, idempotency_key=None):
+            raise AssertionError("record must not be reached")
+
+    receipt = redeem(
+        PromoCode("SAVE10", TEN),
+        CountsOnlyStore(),
+        eur("50.00"),
+        customer="alice",
+        now=START,
+        idempotency_key="evt_1",
+    )
+
+    assert receipt.replayed is True
+    assert receipt.usage == UsageCounts(1, 1)
+
+
 def test_codes_do_not_share_counters_under_load():
     left = PromoCode("LEFT", TEN, limits=UsageLimits(total=1))
     right = PromoCode("RIGHT", TEN, limits=UsageLimits(total=1))
@@ -568,11 +675,14 @@ def test_the_reference_store_looks_up_a_recorded_key():
     assert store.replay_for("SAVE10", idempotency_key="evt_1") is None
 
     store.record(
-        "SAVE10", customer="alice", expected=UsageCounts(0, 0), idempotency_key="evt_1"
+        "SAVE10",
+        customer=" alice ",
+        expected=UsageCounts(0, 0),
+        idempotency_key="evt_1",
     )
 
     assert store.replay_for("  save10 ", idempotency_key="evt_1") == Reservation(
-        UsageCounts(1, 1), replayed=True
+        UsageCounts(1, 1), replayed=True, customer="alice"
     )
     assert store.replay_for("SAVE10", idempotency_key="evt_2") is None
     assert store.replay_for("OTHER", idempotency_key="evt_1") is None

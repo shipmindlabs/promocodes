@@ -24,7 +24,9 @@ of a redemption that already happened, so :meth:`RedemptionStore.replay_for`
 is consulted before any rule runs: a code capped at one redemption per
 customer would otherwise refuse its own replay with ``customer_limit_reached``,
 and a code whose window has closed since the payment would refuse it with
-``expired``.
+``expired``. A key belongs to the customer it was recorded for: reused by
+anybody else it is refused rather than answered with a redemption they never
+made.
 """
 
 from __future__ import annotations
@@ -53,10 +55,15 @@ DEFAULT_ATTEMPTS = 3
 
 @dataclass(frozen=True, slots=True)
 class Reservation:
-    """The outcome of a successful write: the counts including that redemption."""
+    """The outcome of a successful write: the counts including that redemption.
+
+    On a replay, ``customer`` is who the key was recorded for; ``None`` means
+    the store does not know, and the customer is then not compared.
+    """
 
     usage: UsageCounts
     replayed: bool = False
+    customer: Optional[str] = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +119,11 @@ class RedemptionStore(Protocol):
         itself or a window that has closed since. Return ``None`` when the key
         is unknown; a hit carries the counts stored for that key with
         ``replayed=True`` and moves nothing.
+
+        Set ``customer`` on a hit to the customer the key was recorded for:
+        :func:`redeem` then refuses the key when anybody else, or an anonymous
+        call, reuses it. A ``customer`` of ``None`` is not compared, so a store
+        that does not keep it replays the key for every caller.
         """
 
     def record(
@@ -161,7 +173,7 @@ class InMemoryRedemptionStore:
         self._lock = threading.Lock()
         self._totals: dict[str, int] = {}
         self._per_customer: dict[tuple[str, str], int] = {}
-        self._keys: dict[tuple[str, str], UsageCounts] = {}
+        self._replays: dict[tuple[str, str], Reservation] = {}
 
     def usage_for(self, code: str, *, customer: Optional[str] = None) -> UsageCounts:
         key, who = _normalize(code, customer)
@@ -173,10 +185,7 @@ class InMemoryRedemptionStore:
     ) -> Optional[Reservation]:
         key, _ = _normalize(code, None)
         with self._lock:
-            seen = self._keys.get((key, idempotency_key))
-        if seen is None:
-            return None
-        return Reservation(seen, replayed=True)
+            return self._replays.get((key, idempotency_key))
 
     def record(
         self,
@@ -193,9 +202,9 @@ class InMemoryRedemptionStore:
             )
         with self._lock:
             if idempotency_key is not None:
-                seen = self._keys.get((key, idempotency_key))
+                seen = self._replays.get((key, idempotency_key))
                 if seen is not None:
-                    return Reservation(seen, replayed=True)
+                    return seen
             current = self._counts(key, who)
             if current != expected:
                 return None
@@ -206,7 +215,9 @@ class InMemoryRedemptionStore:
                 self._per_customer[(key, who)] = for_customer
             recorded = UsageCounts(current.total + 1, for_customer)
             if idempotency_key is not None:
-                self._keys[(key, idempotency_key)] = recorded
+                self._replays[(key, idempotency_key)] = Reservation(
+                    recorded, replayed=True, customer=who
+                )
             return Reservation(recorded)
 
     def _counts(self, code: str, customer: Optional[str]) -> UsageCounts:
@@ -229,7 +240,8 @@ def redeem(
     """Spend ``code`` against ``total``, or raise the reason why it cannot be.
 
     A known ``idempotency_key`` is answered with the redemption it already
-    recorded, before the rules are consulted. Raises
+    recorded, before the rules are consulted; a key recorded for another
+    customer raises :class:`ValueError`. Raises
     :class:`~promocodes.PromoCodeRejected` when a rule refuses the code and
     :class:`RedemptionConflict` when contention outlasted ``attempts``.
     """
@@ -263,6 +275,7 @@ def redeem(
                     "replay_for must return a Reservation or None, got "
                     f"{type(replayed).__name__}"
                 )
+            _require_same_customer(replayed, customer, idempotency_key)
             discount = code.discount.compute(total)
             return Redemption(
                 code=code.code,
@@ -291,6 +304,8 @@ def redeem(
         )
         if reservation is None:
             continue
+        if reservation.replayed:
+            _require_same_customer(reservation, customer, idempotency_key)
         discount = code.discount.compute(total)
         return Redemption(
             code=code.code,
@@ -304,6 +319,15 @@ def redeem(
         )
 
     raise RedemptionConflict(code.code, attempts)
+
+
+def _require_same_customer(
+    replayed: Reservation, customer: Optional[str], idempotency_key: Optional[str]
+) -> None:
+    if replayed.customer is not None and replayed.customer != customer:
+        raise ValueError(
+            f"idempotency_key {idempotency_key!r} was recorded for another customer"
+        )
 
 
 def _normalize(code: str, customer: Optional[str]) -> tuple[str, Optional[str]]:
