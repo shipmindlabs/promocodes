@@ -367,9 +367,9 @@ class RedemptionStore(Protocol):
 
 `usage_for()` may return a stale read; it only produces the value the rules are
 checked against. `replay_for()` is the key lookup `redeem()` asks first: return
-`Reservation(usage, replayed=True)` for a key you already stored and `None` for
-one you have never seen. `record()` carries the guarantee and must compare and
-increment in one atomic step:
+`Reservation(usage, replayed=True, customer=customer)` for a key you already
+stored and `None` for one you have never seen. `record()` carries the guarantee
+and must compare and increment in one atomic step:
 
 ```sql
 UPDATE promo_usage
@@ -385,7 +385,14 @@ Zero affected rows means someone else redeemed first: return `None` and
 another transaction -- does not satisfy the contract. Back `idempotency_key`
 with a unique constraint written in the same transaction as the increment, so
 two deliveries that both miss the lookup cannot spend the code twice; `record()`
-then answers the loser with `Reservation(usage, replayed=True)` as well.
+then answers the loser with the same replayed `Reservation` as well.
+
+`Reservation.customer` is the customer the key was recorded for, so store it
+next to the counts. `redeem()` compares it with the customer of the call and
+raises `ValueError` when somebody else, or an anonymous call, reuses the key.
+The field is optional: a replay that leaves it `None` is not compared, so a
+store that does not keep the customer still works, but replays the key for
+every caller.
 
 When contention outlasts the retries (`attempts`, three by default),
 `redeem()` raises `RedemptionConflict`; that is a signal to retry the request

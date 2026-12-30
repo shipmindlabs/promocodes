@@ -704,6 +704,22 @@ def test_capture_replays_a_redelivered_confirmation():
     assert store.usage_for("SAVE10") == UsageCounts(1, 0)
 
 
+def test_a_redelivered_confirmation_for_another_quotes_customer_is_refused():
+    promo = PromoCode("SAVE10", TEN, limits=UsageLimits(total=5))
+    store = InMemoryRedemptionStore()
+    for_alice = quote(promo, eur("80.00"), customer="alice", now=START)
+    for_bob = quote(promo, eur("80.00"), customer="bob", now=START)
+
+    capture(promo, store, for_alice, now=START, idempotency_key="evt_1")
+
+    with pytest.raises(ValueError, match="evt_1.*another customer") as refused:
+        capture(promo, store, for_bob, now=START, idempotency_key="evt_1")
+
+    assert not isinstance(refused.value, CaptureRejected)
+    assert store.usage_for("SAVE10", customer="alice") == UsageCounts(1, 1)
+    assert store.usage_for("SAVE10", customer="bob") == UsageCounts(1, 0)
+
+
 def test_a_receipt_carries_the_key_the_payment_was_confirmed_with():
     promo = PromoCode("SAVE10", TEN, limits=UsageLimits(total=5))
     store = InMemoryRedemptionStore()
